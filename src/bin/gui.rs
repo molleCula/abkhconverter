@@ -4,7 +4,7 @@
 mod gui {
 
     use std::path::{Path, PathBuf};
-    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{mpsc::{self, Receiver, Sender}, Arc};
 
     use abkh_converter::{convert_docx, convert_text, default_mapping, ConvertOptions, SymbolMap};
     use eframe::egui;
@@ -51,8 +51,6 @@ mod gui {
         items: Vec<FileItem>,
         target_font: String,
         mapping: SymbolMap,
-        mapping_name: String,
-        mapping_error: Option<String>,
         rx: Option<Receiver<Msg>>,
         running: bool,
     }
@@ -64,8 +62,6 @@ mod gui {
                 items: Vec::new(),
                 target_font: FONTS[0].to_string(),
                 mapping: default_mapping(),
-                mapping_name: "встроенная".to_string(),
-                mapping_error: None,
                 rx: None,
                 running: false,
             }
@@ -116,31 +112,6 @@ mod gui {
             for file in dropped {
                 if let Some(path) = file.path {
                     self.add_path(&path);
-                }
-            }
-        }
-
-        fn load_mapping(&mut self) {
-            let picked = rfd::FileDialog::new()
-                .add_filter("mapping", &["txt"])
-                .pick_file();
-            let Some(path) = picked else { return; };
-            match std::fs::read_to_string(&path) {
-                Ok(text) => match SymbolMap::from_str(&text) {
-                    Ok(map) => {
-                        self.mapping = map;
-                        self.mapping_name = path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.to_string_lossy().into_owned());
-                        self.mapping_error = None;
-                    }
-                    Err(err) => {
-                        self.mapping_error = Some(format!("Ошибка разбора таблицы: {}", err));
-                    }
-                },
-                Err(err) => {
-                    self.mapping_error = Some(format!("Не удалось прочитать файл: {}", err));
                 }
             }
         }
@@ -199,26 +170,14 @@ mod gui {
         fn top_panel(&mut self, ctx: &egui::Context) {
             egui::TopBottomPanel::top("settings").show(ctx, |ui| {
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_label("Целевой шрифт")
-                        .selected_text(self.target_font.clone())
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            for font in FONTS {
-                                ui.selectable_value(&mut self.target_font, font.to_string(), font);
-                            }
-                        });
-                    if ui
-                        .add_enabled(!self.running, egui::Button::new("Своя таблица..."))
-                        .clicked()
-                    {
-                        self.load_mapping();
-                    }
-                    ui.label(format!("Таблица: {}", self.mapping_name));
-                });
-                if let Some(err) = &self.mapping_error {
-                    ui.colored_label(egui::Color32::from_rgb(220, 60, 60), err);
-                }
+                egui::ComboBox::from_label("Целевой шрифт")
+                    .selected_text(self.target_font.clone())
+                    .width(180.0)
+                    .show_ui(ui, |ui| {
+                        for font in FONTS {
+                            ui.selectable_value(&mut self.target_font, font.to_string(), font);
+                        }
+                    });
                 ui.add_space(6.0);
             });
         }
@@ -458,9 +417,24 @@ mod gui {
         }
     }
 
+    fn load_window_icon() -> Option<egui::IconData> {
+        let bytes = include_bytes!("../../assets/icon.png");
+        let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+        let (width, height) = img.dimensions();
+        Some(egui::IconData {
+            rgba: img.into_raw(),
+            width,
+            height,
+        })
+    }
+
     pub fn run() -> eframe::Result<()> {
+        let mut viewport = egui::ViewportBuilder::default().with_inner_size([760.0, 640.0]);
+        if let Some(icon) = load_window_icon() {
+            viewport = viewport.with_icon(Arc::new(icon));
+        }
         let options = eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default().with_inner_size([760.0, 640.0]),
+            viewport,
             ..Default::default()
         };
         eframe::run_native(
