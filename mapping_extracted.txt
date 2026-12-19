@@ -1,0 +1,81 @@
+# Character substitution mapping recovered from:
+#   Конвертер_шрифтов_Если_цифры_вместо_букв.exe  (assembly "Конвертер шрифтов", v1.0.0.0)
+# Source location: DocumentsConverter.Converter.getSymbolsTable() (hard-coded in IL, 32 Dictionary<string,string>.Add calls)
+# Direction: SOURCE (legacy Abkhaz font encoding) => TARGET (modern Abkhaz Unicode Cyrillic)
+# Table count: ONE shared table used for BOTH legacy fonts.
+# Source/legacy font names (Converter.getAbkhFonts): "Arial Abkh", "Times New Roman Abkh"
+# Target font names (derived by removing "Abkh" + Trim, and comboBox1 choices): "Arial", "Times New Roman"
+# Note: Converter..ctor calls getSymbolsTable()/getAbkhFonts(); the SymbolsTable.txt/AbkhFonts.txt loaders exist but are never called.
+# Format: SRC => DST (literal chars); each pair is followed by a comment line with codepoints U+SRC => U+DST
+
+ё => ӡ
+#   U+0451 => U+04E1
+й => ҟ
+#   U+0439 => U+049F
+щ => ҳ
+#   U+0449 => U+04B3
+Щ => Ҳ
+#   U+0429 => U+04B2
+ъ => ә
+#   U+044A => U+04D9
+э => ҽ
+#   U+044D => U+04BD
+ю => ҩ
+#   U+044E => U+04A9
+я => ӷ
+#   U+044F => U+04F7
+Я => Ӷ
+#   U+042F => U+04F6
+0 => ҭ
+#   U+0030 => U+04AD
+1 => ?
+#   U+0031 => U+003F
+2 => №
+#   U+0032 => U+2116
+3 => ҷ
+#   U+0033 => U+04B7
+4 => :
+#   U+0034 => U+003A
+5 => џ
+#   U+0035 => U+045F
+6 => қ
+#   U+0036 => U+049B
+7 => ҵ
+#   U+0037 => U+04B5
+8 => ҧ
+#   U+0038 => U+04A7
+9 => )
+#   U+0039 => U+0029
+* => Ԥ
+#   U+002A => U+0524
+= => ҿ
+#   U+003D => U+04BF
+) => Ҭ
+#   U+0029 => U+04AC
+№ => Ҷ
+#   U+2116 => U+04B6
+% => Џ
+#   U+0025 => U+040F
+Э => Ҽ
+#   U+042D => U+04BC
++ => Ҿ
+#   U+002B => U+04BE
+Ё => Ӡ
+#   U+0401 => U+04E0
+: => Қ
+#   U+003A => U+049A
+Й => Ҟ
+#   U+0419 => U+049E
+Ю => Ҩ
+#   U+042E => U+04A8
+? => Ҵ
+#   U+003F => U+04B4
+Ъ => Ә
+#   U+042A => U+04D8
+
+# Uniqueness check: source keys unique = True
+# Chains where a produced target is also a later source key (possible sequential-replacement ambiguity):
+#   1 (U+0031) -> ? (U+003F) -> Ҵ (U+04B4)
+#   2 (U+0032) -> № (U+2116) -> Ҷ (U+04B6)
+#   4 (U+0034) -> : (U+003A) -> Қ (U+049A)
+#   9 (U+0039) -> ) (U+0029) -> Ҭ (U+04AC)

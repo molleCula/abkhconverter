@@ -1,0 +1,19 @@
+# Rust build output
+/target
+
+# Original converter binary (not for the repo)
+/*.exe
+
+# Extraction artifacts
+/decompiled.cs
+
+# Local tooling config
+.kilo/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.rs.bk

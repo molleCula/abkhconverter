@@ -1,0 +1,21 @@
+# Example mapping file for abkh-converter
+# Lines starting with '#' are comments; blank lines are ignored.
+# Supported formats:
+#   literal:   <char> => <char>
+#   equals:    <char> = <char>
+#   codepoint: U+XXXX => U+YYYY
+#
+# Examples use real pairs from the built-in Abkhaz table
+# ("Arial Abkh" / "Times New Roman Abkh" legacy fonts).
+
+# Literal format: legacy 'ё' renders as Abkhaz 'ӡ' (U+0451 => U+04E1)
+ё => ӡ
+
+# Equals format: legacy '8' renders as Abkhaz 'ҧ' (U+0038 => U+04A7)
+8=ҧ
+
+# Codepoint format: U+0439 is 'й', U+049F is 'ҟ'
+U+0439 => U+049F
+
+# Codepoint format with '=' separator: U+0031 -> U+003F ('?')
+U+0031 = U+003F
