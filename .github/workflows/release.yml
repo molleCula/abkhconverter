@@ -45,16 +45,47 @@ jobs:
         run: |
           mkdir -p dist
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cp target/release/abkh-converter.exe      dist/abkh-converter-windows-x86_64.exe
-            cp target/release/abkh-converter-gui.exe  dist/abkh-converter-gui-windows-x86_64.exe
+            cp target/release/abkh-converter.exe      "dist/ConverterABH-console-windows.exe"
+            cp target/release/abkh-converter-gui.exe  "dist/ConverterABH-windows.exe"
           else
-            cp target/release/abkh-converter      dist/abkh-converter-linux-x86_64
-            cp target/release/abkh-converter-gui  dist/abkh-converter-gui-linux-x86_64
+            cp target/release/abkh-converter      "dist/ConverterABH-console-linux"
+            cp target/release/abkh-converter-gui  "dist/ConverterABH-linux"
           fi
           ls -la dist
 
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bins-${{ matrix.os }}
+          path: dist
+
+  release:
+    name: Publish release
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: bins-windows-latest
+          path: dist
+
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: bins-ubuntu-latest
+          path: dist
+
+      - name: List assets
+        run: ls -la dist
+
       - name: Attach artifacts to release
-        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/ConverterABH-windows.exe
+            dist/ConverterABH-linux
+            dist/ConverterABH-console-windows.exe
+            dist/ConverterABH-console-linux

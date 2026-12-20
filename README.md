@@ -1,58 +1,93 @@
-# abkh-converter
+# Конвертер Абхазских шрифтов · Abkhaz Font Converter
 
-Конвертер абхазских документов из старых не-юникодных шрифтов в Unicode без использования MS Word. Переписан на Rust.
+Переписанный на Rust конвертер документов: переводит текст из старых не-юникодных абхазских шрифтов (Arial Abkh, Times New Roman Abkh, Abkh) в современный Unicode — без использования Microsoft Word.
 
-## Скачивание готовых сборок
+A Rust rewrite of the document converter: translates text from legacy non-Unicode Abkhaz fonts (Arial Abkh, Times New Roman Abkh, Abkh) into modern Unicode — without Microsoft Word.
 
-Готовые сборки (`.exe` для Windows, бинарники для Linux) публикуются на странице [Releases](https://github.com/molleCula/abkhconverter/releases).
+---
 
-## Что делает
+## Русский
 
-- Конвертирует `.docx`: заменяет символы старых шрифтов на юникодные, переназначает шрифты в стилях на целевой шрифт (Times New Roman, Arial, Calibri).
-- Конвертирует текстовые файлы (`.txt`, `.md`, `.csv`, `.tsv`, `.srt`, `.log`, `.xml`, `.html` и любые другие не-`.doc`/не-`.docx` файлы в UTF-8): заменяет символы по таблице замен.
-- Старые `.doc` конвертируются автоматически через MS Word (или LibreOffice, если Word нет).
+### Возможности
+- `.docx` — замена символов старых шрифтов на Unicode и переназначение шрифтов на целевой (Times New Roman, Arial, Calibri).
+- `.doc` — конвертируется автоматически через MS Word (COM) или LibreOffice (headless), затем обрабатывается как `.docx`.
+- Текстовые файлы (`.txt`, `.md`, `.csv`, `.tsv`, `.srt`, `.log`, `.xml`, `.html`) — замена символов по таблице.
 
-## Сборка
+### Скачивание
+Готовые сборки — на странице [Releases](https://github.com/molleCula/abkhconverter/releases):
 
+| Платформа | GUI | Консоль (CLI) |
+|---|---|---|
+| Windows | `ConverterABH-windows.exe` | `ConverterABH-console-windows.exe` |
+| Linux | `ConverterABH-linux` | `ConverterABH-console-linux` |
+
+### Сборка
 ```
 cargo build --release --bins
 ```
+Результат в `target/release/`. Сборки для релизов собираются автоматически в GitHub Actions (`.github/workflows/release.yml`).
 
-Результаты:
-
-- `target/release/abkh-converter.exe` — консольный (CLI) вариант.
-- `target/release/abkh-converter-gui.exe` — графический (GUI) вариант.
-Сборки для релизов автоматически собираются и прикрепляются в GitHub Actions (`.github/workflows/release.yml`).
-
-## Запуск CLI
-
+### Использование — CLI
 ```
-abkh-converter.exe "папка"
-abkh-converter.exe file.docx --font "Arial" --out-dir ./out --recursive --no-pause
+ConverterABH-console-windows.exe "папка" --recursive --no-pause
+ConverterABH-console-windows.exe file.docx --font "Arial" --out-dir ./out
 ```
+Параметры: пути к файлам/папкам, `--font`, `--map`, `--out-dir`, `--recursive`, `--no-pause`.
 
-Параметры: пути к файлам/папкам, `--font "Имя шрифта"`, `--out-dir <папка>`, `--recursive` (обход подпапок), `--map <файл>` (своя таблица замен), `--no-pause` (не ждать Enter в конце).
+### Использование — GUI
+- Перетащите файлы и/или папки в окно или добавьте кнопками «Добавить файлы» / «Добавить папку».
+- Выберите целевой шрифт и папку сохранения.
+- Нажмите «Конвертировать всё»; статус каждого файла виден в списке (зелёный «Готово (N замен)»).
+- Кнопка «?» вверху открывает справку.
 
-## Запуск GUI
+### Таблица замен
+Встроена в бинарник. Свою таблицу положите как `mapping.txt` рядом с `.exe` (GUI подхватит автоматически; CLI — флаг `--map`). Формат: `ИСТОЧНИК => НАЗНАЧЕНИЕ`, комментарии `#`, пустые строки, символы вида `U+XXXX`.
 
-Запустите `abkh-converter-gui.exe`.
+### Ограничения
+- `.doc` требует MS Word или LibreOffice; если нет ни того, ни другого — файл помечается ошибкой.
+- Бинарные и не-UTF-8 файлы пропускаются.
+- Исходные файлы не изменяются; результат пишется рядом с суффиксом `_conv`.
 
-- Перетащите файлы и/или папки в окно (папки обходятся рекурсивно) или добавьте их кнопками «Добавить файлы» / «Добавить папку».
-- Выберите целевой шрифт (Times New Roman, Arial, Calibri).
-- При необходимости выберите папку сохранения кнопкой «Выбрать папку...»; по умолчанию результаты сохраняются рядом с исходными файлами с суффиксом `_conv`.
-- Нажмите «Конвертировать всё». В списке отображается статус каждого файла, внизу — прогресс.
+---
 
-## Настройка таблицы замен
+## English
 
-Таблица замен встроена в бинарник. Чтобы использовать свою таблицу:
+### Features
+- `.docx` — replaces legacy-font symbols with Unicode and remaps fonts to a target font (Times New Roman, Arial, Calibri).
+- `.doc` — converted automatically via MS Word (COM) or LibreOffice (headless), then processed as `.docx`.
+- Text files (`.txt`, `.md`, `.csv`, `.tsv`, `.srt`, `.log`, `.xml`, `.html`) — symbol replacement by table.
 
-- CLI: укажите файл через `--map путь\к\mapping.txt`.
-- GUI: положите `mapping.txt` рядом с `abkh-converter-gui.exe` — он подхватится автоматически.
+### Download
+Prebuilt binaries on the [Releases](https://github.com/molleCula/abkhconverter/releases) page:
 
-Формат: одна замена на строку `ИСТОЧНИК => НАЗНАЧЕНИЕ`. Поддерживаются комментарии `#`, пустые строки и символы в виде `U+XXXX`.
+| Platform | GUI | Console (CLI) |
+|---|---|---|
+| Windows | `ConverterABH-windows.exe` | `ConverterABH-console-windows.exe` |
+| Linux | `ConverterABH-linux` | `ConverterABH-console-linux` |
 
-## Ограничения и примечания
+### Build
+```
+cargo build --release --bins
+```
+Output in `target/release/`. Release binaries are built automatically by GitHub Actions (`.github/workflows/release.yml`).
 
-- Старые `.doc` конвертируются автоматически; если нет ни Word, ни LibreOffice — помечаются ошибкой.
-- Бинарные файлы и файлы не в UTF-8 пропускаются с ошибкой.
-- Исходные файлы не изменяются: результат записывается в новый файл с суффиксом `_conv`.
+### Usage — CLI
+```
+ConverterABH-console-windows.exe "folder" --recursive --no-pause
+ConverterABH-console-windows.exe file.docx --font "Arial" --out-dir ./out
+```
+Options: file/folder paths, `--font`, `--map`, `--out-dir`, `--recursive`, `--no-pause`.
+
+### Usage — GUI
+- Drag & drop files/folders, or add them with the "Add files" / "Add folder" buttons.
+- Choose the target font and output folder.
+- Click "Convert all"; per-file status is shown in the list (green "Done (N replacements)").
+- The "?" button opens help.
+
+### Mapping table
+Embedded in the binary. Provide your own as `mapping.txt` next to the `.exe` (the GUI picks it up automatically; the CLI uses `--map`). Format: `SOURCE => TARGET`, `#` comments, blank lines, `U+XXXX` codepoints.
+
+### Limitations
+- `.doc` requires MS Word or LibreOffice; otherwise the file is reported as an error.
+- Binary and non-UTF-8 files are skipped.
+- Originals are never modified; output is written next to the source with a `_conv` suffix.
