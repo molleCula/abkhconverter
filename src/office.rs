@@ -32,23 +32,32 @@ pub fn doc_to_docx_batch(srcs: &[PathBuf]) -> HashMap<PathBuf, Result<Vec<u8>, S
         return results;
     }
 
+    let cwd = std::env::current_dir().ok();
     let pairs: Vec<(PathBuf, PathBuf)> = srcs
         .iter()
         .map(|s| {
+            let abs_src = if s.is_absolute() {
+                s.clone()
+            } else if let Some(ref cwd) = cwd {
+                cwd.join(s)
+            } else {
+                s.clone()
+            };
             let stem = s
                 .file_stem()
                 .map(|x| x.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let dst = tmp_dir.join(format!("{stem}.docx"));
-            (s.clone(), dst)
+            (abs_src, dst)
         })
         .collect();
 
     if !convert_with_word_batch(&pairs) {
-        let _ = convert_with_libreoffice_batch(srcs, &tmp_dir);
+        let abs_srcs: Vec<PathBuf> = pairs.iter().map(|(s, _)| s.clone()).collect();
+        let _ = convert_with_libreoffice_batch(&abs_srcs, &tmp_dir);
     }
 
-    for (src, dst) in &pairs {
+    for ((_, dst), src) in pairs.iter().zip(srcs.iter()) {
         match std::fs::read(dst) {
             Ok(bytes) => {
                 results.insert(src.clone(), Ok(bytes));
@@ -66,30 +75,32 @@ pub fn doc_to_docx_batch(srcs: &[PathBuf]) -> HashMap<PathBuf, Result<Vec<u8>, S
     results
 }
 
-#[cfg(target_os = "windows")]
-fn convert_with_word_batch(pairs: &[(PathBuf, PathBuf)]) -> bool {
-    let mut file_lines = String::new();
-    for (src, dst) in pairs {
-        file_lines.push_str(&format!(
-            "  @({}, {}),\n",
-            ps_quote(&src.to_string_lossy()),
-            ps_quote(&dst.to_string_lossy()),
-        ));
-    }
+fn word_batch_script(pairs: &[(PathBuf, PathBuf)]) -> String {
+    let srcs_joined = pairs
+        .iter()
+        .map(|(s, _)| ps_quote(&s.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let dsts_joined = pairs
+        .iter()
+        .map(|(_, d)| ps_quote(&d.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(",");
 
-    let script = format!(
+    format!(
         "$ErrorActionPreference = 'Stop'\n\
-         $files = @(\n{file_lines})\n\
+         $srcs = @({srcs_joined})\n\
+         $dsts = @({dsts_joined})\n\
          try {{\n\
              $word = New-Object -ComObject Word.Application\n\
              $word.Visible = $false\n\
              $word.DisplayAlerts = 0\n\
              $word.AutomationSecurity = 3\n\
              try {{\n\
-                 foreach ($f in $files) {{\n\
+                 for ($i = 0; $i -lt $srcs.Count; $i++) {{\n\
                      try {{\n\
-                         $doc = $word.Documents.Open($f[0], $false, $true, $false)\n\
-                         $doc.SaveAs2($f[1], 16)\n\
+                         $doc = $word.Documents.Open($srcs[$i], $false, $true, $false)\n\
+                         $doc.SaveAs2($dsts[$i], 16)\n\
                          $doc.Close($false)\n\
                      }} catch {{}}\n\
                  }}\n\
@@ -99,8 +110,13 @@ fn convert_with_word_batch(pairs: &[(PathBuf, PathBuf)]) -> bool {
              exit 0\n\
          }} catch {{\n\
              exit 1\n\
-         }}",
-    );
+         }}"
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn convert_with_word_batch(pairs: &[(PathBuf, PathBuf)]) -> bool {
+    let script = word_batch_script(pairs);
 
     let script_path = std::env::temp_dir().join(format!("abkh_word_{}.ps1", unique_suffix()));
     if write_utf8_bom(&script_path, &script).is_err() {
@@ -196,5 +212,21 @@ mod tests {
         assert_eq!(ps_quote("abc"), "'abc'");
         assert_eq!(ps_quote("a'b"), "'a''b'");
         assert_eq!(ps_quote("Джон Смыр.doc"), "'Джон Смыр.doc'");
+    }
+
+    #[test]
+    fn word_batch_script_uses_flat_arrays() {
+        let pairs = vec![
+            (PathBuf::from("C:\\docs\\a.doc"), PathBuf::from("C:\\tmp\\a.docx")),
+            (PathBuf::from("C:\\docs\\b.doc"), PathBuf::from("C:\\tmp\\b.docx")),
+        ];
+        let script = word_batch_script(&pairs);
+        assert!(script.contains("$srcs = @("), "script: {script}");
+        assert!(script.contains("$dsts = @("), "script: {script}");
+        assert!(script.contains("for ($i = 0; $i -lt $srcs.Count; $i++)"), "script: {script}");
+        assert!(script.contains("'C:\\docs\\a.doc'"), "script: {script}");
+        assert!(script.contains("'C:\\tmp\\b.docx'"), "script: {script}");
+        assert!(!script.contains(",\n)"), "script: {script}");
+        assert!(!script.contains("@(\n"), "script: {script}");
     }
 }
