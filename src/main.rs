@@ -1,5 +1,6 @@
 use abkh_converter::{
-    convert_docx, convert_text, ConvertOptions, SymbolMap, DEFAULT_TARGET_FONT, EMBEDDED_MAPPING,
+    convert_docx, convert_text, office, ConvertOptions, SymbolMap, DEFAULT_TARGET_FONT,
+    EMBEDDED_MAPPING,
 };
 use std::fs;
 use std::io::{self, Write};
@@ -197,7 +198,6 @@ fn main() {
 
     let mut converted = 0usize;
     let mut replacements_total = 0usize;
-    let mut skipped_doc = 0usize;
     let mut skipped_binary = 0usize;
     let mut errors = 0usize;
 
@@ -240,11 +240,44 @@ fn main() {
                 replacements_total += output.replacements;
             }
             "doc" => {
+                let docx_bytes = match office::doc_to_docx_bytes(path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        println!("Ошибка: {}: {err}", path.display());
+                        errors += 1;
+                        continue;
+                    }
+                };
+                let output = match convert_docx(&docx_bytes, &mapping, &options) {
+                    Ok(output) => output,
+                    Err(err) => {
+                        println!("Ошибка: {}: {err}", path.display());
+                        errors += 1;
+                        continue;
+                    }
+                };
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let name = format!("{stem}_conv.docx");
+                let out_path = match out_dir {
+                    Some(d) => d.join(&name),
+                    None => path.with_file_name(&name),
+                };
+                if let Err(err) = fs::write(&out_path, &output.bytes) {
+                    println!("Ошибка: {}: {err}", out_path.display());
+                    errors += 1;
+                    continue;
+                }
                 println!(
-                    "Пропущен: {} — старый формат .doc. Пересохраните его в Word как .docx и повторите.",
-                    path.display()
+                    "Готово: {} -> {} ({} замен)",
+                    path.display(),
+                    out_path.display(),
+                    output.replacements
                 );
-                skipped_doc += 1;
+                converted += 1;
+                replacements_total += output.replacements;
             }
             _ => {
                 let bytes = match fs::read(path) {
@@ -286,7 +319,7 @@ fn main() {
     }
 
     println!(
-        "Обработано: {converted} файлов, {replacements_total} замен. Пропущено .doc: {skipped_doc}, двоичных: {skipped_binary}, ошибок: {errors}."
+        "Обработано: {converted} файлов, {replacements_total} замен. Двоичных пропущено: {skipped_binary}, ошибок: {errors}."
     );
 
     if !cli.no_pause {

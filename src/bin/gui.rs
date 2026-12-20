@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use abkh_converter::{
-    convert_docx, convert_text, ConvertOptions, SymbolMap, EMBEDDED_MAPPING,
+    convert_docx, convert_text, office, ConvertOptions, SymbolMap, EMBEDDED_MAPPING,
 };
 use eframe::egui;
 use std::collections::HashSet;
@@ -50,7 +50,6 @@ impl FontChoice {
 enum Status {
     Pending,
     Done(usize),
-    SkippedDoc,
     Error(String),
 }
 
@@ -59,8 +58,6 @@ fn status_text(status: &Status) -> egui::RichText {
         Status::Pending => egui::RichText::new("Ожидает").color(egui::Color32::GRAY),
         Status::Done(n) => egui::RichText::new(format!("Готово ({n} замен)"))
             .color(egui::Color32::from_rgb(46, 204, 113)),
-        Status::SkippedDoc => egui::RichText::new("Пропущен (.doc)")
-            .color(egui::Color32::from_rgb(243, 156, 18)),
         Status::Error(m) => egui::RichText::new(format!("Ошибка: {m}"))
             .color(egui::Color32::from_rgb(231, 76, 60)),
     }
@@ -183,7 +180,32 @@ fn convert_one(
             }
             Status::Done(output.replacements)
         }
-        "doc" => Status::SkippedDoc,
+        "doc" => {
+            let docx_bytes = match office::doc_to_docx_bytes(path) {
+                Ok(b) => b,
+                Err(e) => return Status::Error(e),
+            };
+            let options = ConvertOptions {
+                target_font: target_font.to_string(),
+            };
+            let output = match convert_docx(&docx_bytes, mapping, &options) {
+                Ok(o) => o,
+                Err(e) => return Status::Error(format!("{e}")),
+            };
+            let stem = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let name = format!("{stem}_conv.docx");
+            let out_path = match out_dir {
+                Some(d) => d.join(name),
+                None => path.with_file_name(name),
+            };
+            if let Err(e) = std::fs::write(&out_path, &output.bytes) {
+                return Status::Error(format!("{e}"));
+            }
+            Status::Done(output.replacements)
+        }
         _ => {
             let bytes = match std::fs::read(path) {
                 Ok(b) => b,
@@ -447,10 +469,8 @@ impl eframe::App for App {
                         ui.add_space(8.0);
                         ui.label(egui::RichText::new("Поддерживаемые файлы:").strong());
                         ui.label("• .docx — документы Word (конвертация шрифтов и текста)");
+                        ui.label("• .doc — старый формат Word (конвертируется автоматически, нужен MS Word или LibreOffice)");
                         ui.label("• .txt, .md, .csv, .tsv, .srt, .log, .xml, .html — текстовые файлы (UTF-8)");
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Не поддерживается:").strong());
-                        ui.label("• .doc — старый формат. Пересохраните файл в Word как .docx.");
                         ui.add_space(8.0);
                         ui.label(egui::RichText::new("Как пользоваться:").strong());
                         ui.label("1. Добавьте файлы или папки (перетаскиванием или кнопками).");

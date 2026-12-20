@@ -1,6 +1,6 @@
 [package]
 name = "abkh-converter"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Converts legacy non-Unicode Abkhaz Word documents and text to modern Unicode"
 

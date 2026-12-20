@@ -3,6 +3,9 @@ pub mod mapping;
 pub mod styles;
 pub mod xml;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod office;
+
 pub use crate::error::ConvertError;
 pub use crate::mapping::{convert_text, SymbolMap};
 pub use crate::styles::{is_abkh_font, map_font_name, rewrite_styles_fonts, FontSpec, StylesMap};
