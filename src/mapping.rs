@@ -2,43 +2,59 @@ use std::collections::HashMap;
 
 use crate::error::ConvertError;
 
-#[derive(Debug, Clone, Default)]
 pub struct SymbolMap {
-    map: HashMap<char, char>,
+    map: HashMap<String, String>,
+    max_len: usize,
 }
 
 impl SymbolMap {
-    pub fn new() -> Self {
-        Self {
-            map: HashMap::new(),
-        }
-    }
+    pub fn parse(text: &str) -> Result<Self, ConvertError> {
+        let mut map = HashMap::new();
+        let mut max_len = 0usize;
 
-    pub fn from_str(s: &str) -> Result<Self, ConvertError> {
-        let mut map = Self::new();
-        for (line_idx, raw_line) in s.lines().enumerate() {
+        for raw_line in text.lines() {
             let line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let (from, to) = parse_mapping_line(line).ok_or_else(|| {
-                ConvertError::InvalidMapping(format!(
-                    "invalid mapping on line {}: {}",
-                    line_idx + 1,
+
+            let (left, right) = if let Some(pair) = line.split_once("=>") {
+                pair
+            } else if let Some(pair) = line.split_once('=') {
+                pair
+            } else {
+                return Err(ConvertError::InvalidMapping(format!(
+                    "missing delimiter in line: {}",
                     line
-                ))
-            })?;
-            map.add(from, to);
+                )));
+            };
+
+            let source = parse_side(left.trim(), line)?;
+            let target = parse_side(right.trim(), line)?;
+
+            if source.is_empty() || target.is_empty() {
+                return Err(ConvertError::InvalidMapping(format!(
+                    "empty mapping side in line: {}",
+                    line
+                )));
+            }
+
+            let len = source.chars().count();
+            if len > max_len {
+                max_len = len;
+            }
+            map.insert(source, target);
         }
-        Ok(map)
+
+        Ok(Self { map, max_len })
     }
 
-    pub fn add(&mut self, from: char, to: char) {
-        self.map.insert(from, to);
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.map.get(key).map(|s| s.as_str())
     }
 
-    pub fn get(&self, c: char) -> Option<char> {
-        self.map.get(&c).copied()
+    pub fn max_len(&self) -> usize {
+        self.max_len
     }
 
     pub fn len(&self) -> usize {
@@ -50,96 +66,88 @@ impl SymbolMap {
     }
 }
 
-fn parse_mapping_line(line: &str) -> Option<(char, char)> {
-    let (left, right) = if let Some(pair) = line.split_once("=>") {
-        pair
-    } else if let Some(pair) = line.split_once('=') {
-        pair
-    } else {
-        return None;
-    };
-    let from = parse_side(left)?;
-    let to = parse_side(right)?;
-    Some((from, to))
-}
+fn parse_side(raw: &str, line: &str) -> Result<String, ConvertError> {
+    let starts_with_u_plus = raw
+        .get(..2)
+        .map(|prefix| prefix.eq_ignore_ascii_case("u+"))
+        .unwrap_or(false);
 
-fn parse_side(raw: &str) -> Option<char> {
-    let s = raw.trim();
-    if s.is_empty() {
-        return None;
+    if !starts_with_u_plus {
+        return Ok(raw.to_string());
     }
-    if let Some(hex) = s.strip_prefix("U+").or_else(|| s.strip_prefix("u+")) {
-        let code = u32::from_str_radix(hex.trim(), 16).ok()?;
-        return char::from_u32(code);
-    }
-    let mut chars = s.chars();
-    let first = chars.next()?;
-    if chars.next().is_some() {
-        return None;
-    }
-    Some(first)
-}
 
-pub fn default_mapping() -> SymbolMap {
-    // Real mapping extracted from Конвертер_шрифтов_Если_цифры_вместо_букв.exe
-    // (Converter.getSymbolsTable()); a single shared table for the legacy
-    // fonts "Arial Abkh" and "Times New Roman Abkh".
-    // This is a 1:1 single-pass mapping: some targets ('?', '№', ':', ')')
-    // are also sources, which is intentional and must not cascade.
-    let mut map = SymbolMap::new();
-    map.add('ё', 'ӡ'); // U+0451 => U+04E1
-    map.add('й', 'ҟ'); // U+0439 => U+049F
-    map.add('щ', 'ҳ'); // U+0449 => U+04B3
-    map.add('Щ', 'Ҳ'); // U+0429 => U+04B2
-    map.add('ъ', 'ә'); // U+044A => U+04D9
-    map.add('э', 'ҽ'); // U+044D => U+04BD
-    map.add('ю', 'ҩ'); // U+044E => U+04A9
-    map.add('я', 'ӷ'); // U+044F => U+04F7
-    map.add('Я', 'Ӷ'); // U+042F => U+04F6
-    map.add('0', 'ҭ'); // U+0030 => U+04AD
-    map.add('1', '?'); // U+0031 => U+003F
-    map.add('2', '№'); // U+0032 => U+2116
-    map.add('3', 'ҷ'); // U+0033 => U+04B7
-    map.add('4', ':'); // U+0034 => U+003A
-    map.add('5', 'џ'); // U+0035 => U+045F
-    map.add('6', 'қ'); // U+0036 => U+049B
-    map.add('7', 'ҵ'); // U+0037 => U+04B5
-    map.add('8', 'ҧ'); // U+0038 => U+04A7
-    map.add('9', ')'); // U+0039 => U+0029
-    map.add('*', 'Ԥ'); // U+002A => U+0524
-    map.add('=', 'ҿ'); // U+003D => U+04BF
-    map.add(')', 'Ҭ'); // U+0029 => U+04AC
-    map.add('№', 'Ҷ'); // U+2116 => U+04B6
-    map.add('%', 'Џ'); // U+0025 => U+040F
-    map.add('Э', 'Ҽ'); // U+042D => U+04BC
-    map.add('+', 'Ҿ'); // U+002B => U+04BE
-    map.add('Ё', 'Ӡ'); // U+0401 => U+04E0
-    map.add(':', 'Қ'); // U+003A => U+049A
-    map.add('Й', 'Ҟ'); // U+0419 => U+049E
-    map.add('Ю', 'Ҩ'); // U+042E => U+04A8
-    map.add('?', 'Ҵ'); // U+003F => U+04B4
-    map.add('Ъ', 'Ә'); // U+042A => U+04D8
-    map
+    let mut out = String::new();
+    for token in raw.split_whitespace() {
+        let hex = if let Some(rest) = token.strip_prefix("U+").or_else(|| token.strip_prefix("u+")) {
+            rest
+        } else {
+            return Err(ConvertError::InvalidMapping(format!(
+                "invalid codepoint token '{}' in line: {}",
+                token, line
+            )));
+        };
+
+        if hex.is_empty() {
+            return Err(ConvertError::InvalidMapping(format!(
+                "empty codepoint in line: {}",
+                line
+            )));
+        }
+
+        let value = u32::from_str_radix(hex, 16).map_err(|_| {
+            ConvertError::InvalidMapping(format!(
+                "invalid hex '{}' in line: {}",
+                token, line
+            ))
+        })?;
+
+        let ch = char::from_u32(value).ok_or_else(|| {
+            ConvertError::InvalidMapping(format!(
+                "invalid codepoint '{}' in line: {}",
+                token, line
+            ))
+        })?;
+
+        out.push(ch);
+    }
+
+    Ok(out)
 }
 
 pub fn convert_text(input: &str, mapping: &SymbolMap) -> (String, usize) {
+    let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
-    let mut replacements = 0usize;
-    for ch in input.chars() {
-        match mapping.get(ch) {
-            Some(mapped) => {
-                out.push(mapped);
-                replacements += 1;
+    let mut count = 0usize;
+    let max_len = mapping.max_len();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let remaining = chars.len() - i;
+        let max_try = max_len.min(remaining);
+        let mut matched = false;
+        let mut len = max_try;
+
+        while len >= 1 {
+            if let Some(candidate) = chars.get(i..i + len) {
+                let source: String = candidate.iter().collect();
+                if let Some(replacement) = mapping.get(&source) {
+                    out.push_str(replacement);
+                    count += 1;
+                    i += len;
+                    matched = true;
+                    break;
+                }
             }
-            None => out.push(ch),
+            len -= 1;
+        }
+
+        if !matched {
+            out.push(chars[i]);
+            i += 1;
         }
     }
-    (out, replacements)
-}
 
-pub fn is_abkh_font(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    lower == "arial abkh" || lower == "times new roman abkh" || lower.contains("abkh")
+    (out, count)
 }
 
 #[cfg(test)]
@@ -147,109 +155,85 @@ mod tests {
     use super::*;
 
     #[test]
-    fn from_str_parses_all_formats() {
-        let src = "\
-# comment line
-a => ԥ
-
-b=ҧ
-U+0031 => U+04A7
-  U+0063  =  U+04A5
-";
-        let map = SymbolMap::from_str(src).unwrap();
-        assert_eq!(map.get('a'), Some('ԥ'));
-        assert_eq!(map.get('b'), Some('ҧ'));
-        assert_eq!(map.get('1'), Some('ҧ'));
-        assert_eq!(map.get('c'), Some('ҥ'));
-        assert_eq!(map.len(), 4);
+    fn parse_arrow_separator() {
+        let map = SymbolMap::parse("a => b\nc => d").unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("a"), Some("b"));
+        assert_eq!(map.get("c"), Some("d"));
+        assert_eq!(map.max_len(), 1);
     }
 
     #[test]
-    fn from_str_rejects_invalid_lines() {
+    fn parse_equals_separator() {
+        let map = SymbolMap::parse("a = b").unwrap();
+        assert_eq!(map.get("a"), Some("b"));
+    }
+
+    #[test]
+    fn parse_codepoint_form() {
+        let map = SymbolMap::parse("U+0031 => U+04A7").unwrap();
+        assert_eq!(map.get("1"), Some("\u{04A7}"));
+        assert_eq!(convert_text("1", &map), ("\u{04A7}".to_string(), 1));
+    }
+
+    #[test]
+    fn parse_ignores_comments_and_blank_lines() {
+        let map = SymbolMap::parse("\n  # comment\n\na => b\n   # another\nc = d\n").unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get("a"), Some("b"));
+        assert_eq!(map.get("c"), Some("d"));
+    }
+
+    #[test]
+    fn parse_rejects_missing_delimiter() {
         assert!(matches!(
-            SymbolMap::from_str("this is not valid"),
+            SymbolMap::parse("a b"),
+            Err(ConvertError::InvalidMapping(_))
+        ));
+    }
+
+    #[test]
+    fn parse_rejects_empty_side() {
+        assert!(matches!(
+            SymbolMap::parse("a => "),
             Err(ConvertError::InvalidMapping(_))
         ));
         assert!(matches!(
-            SymbolMap::from_str("a => "),
-            Err(ConvertError::InvalidMapping(_))
-        ));
-        assert!(matches!(
-            SymbolMap::from_str("U+ZZZZ => a"),
-            Err(ConvertError::InvalidMapping(_))
-        ));
-        assert!(matches!(
-            SymbolMap::from_str("ab => c"),
+            SymbolMap::parse(" => b"),
             Err(ConvertError::InvalidMapping(_))
         ));
     }
 
     #[test]
-    fn add_get_len_is_empty() {
-        let mut map = SymbolMap::new();
-        assert!(map.is_empty());
-        assert_eq!(map.len(), 0);
-        assert_eq!(map.get('x'), None);
-        map.add('x', 'ԥ');
-        assert!(!map.is_empty());
-        assert_eq!(map.len(), 1);
-        assert_eq!(map.get('x'), Some('ԥ'));
-        map.add('x', 'ҧ');
-        assert_eq!(map.len(), 1);
-        assert_eq!(map.get('x'), Some('ҧ'));
+    fn convert_single_pass_is_not_resubstituted() {
+        let map = SymbolMap::parse("1 => ?\n? => Ҵ").unwrap();
+        assert_eq!(convert_text("1", &map), ("?".to_string(), 1));
+        assert_eq!(convert_text("?", &map), ("Ҵ".to_string(), 1));
     }
 
     #[test]
-    fn convert_text_counts_and_preserves() {
-        let mut map = SymbolMap::new();
-        map.add('1', 'ԥ');
-        map.add('2', 'ҧ');
-        let (out, count) = convert_text("12 x 12!", &map);
-        assert_eq!(out, "ԥҧ x ԥҧ!");
-        assert_eq!(count, 4);
+    fn convert_passthrough_when_unmapped() {
+        let map = SymbolMap::parse("x => y").unwrap();
+        assert_eq!(convert_text("abc", &map), ("abc".to_string(), 0));
     }
 
     #[test]
-    fn convert_text_no_matches_and_empty() {
-        let map = default_mapping();
-        let (out, count) = convert_text("hello", &map);
-        assert_eq!(out, "hello");
-        assert_eq!(count, 0);
-        let (empty, empty_count) = convert_text("", &map);
-        assert!(empty.is_empty());
-        assert_eq!(empty_count, 0);
+    fn convert_multi_char_and_longest_match() {
+        let map = SymbolMap::parse("ab => X").unwrap();
+        assert_eq!(convert_text("abab", &map), ("XX".to_string(), 2));
+
+        let map = SymbolMap::parse("a => Y\nab => X").unwrap();
+        assert_eq!(convert_text("ab", &map), ("X".to_string(), 1));
+        assert_eq!(convert_text("aa", &map), ("YY".to_string(), 2));
     }
 
     #[test]
-    fn default_mapping_has_all_32_pairs() {
-        let map = default_mapping();
-        assert_eq!(map.len(), 32);
-        assert_eq!(map.get('ё'), Some('ӡ'));
-        assert_eq!(map.get('й'), Some('ҟ'));
-        assert_eq!(map.get('8'), Some('ҧ'));
-        assert_eq!(map.get('1'), Some('?'));
-        assert_eq!(map.get('№'), Some('Ҷ'));
-        assert_eq!(map.get('Ъ'), Some('Ә'));
-    }
-
-    #[test]
-    fn default_mapping_is_single_pass() {
-        let map = default_mapping();
-        let (out, count) = convert_text("1)", &map);
-        assert_eq!(out, "?Ҭ");
-        assert_eq!(count, 2);
-        let (one, one_count) = convert_text("1", &map);
-        assert_eq!(one, "?");
-        assert_eq!(one_count, 1);
-    }
-
-    #[test]
-    fn abkh_font_detection() {
-        assert!(is_abkh_font("Arial Abkh"));
-        assert!(is_abkh_font("Times New Roman Abkh"));
-        assert!(is_abkh_font("ARIAL ABKH"));
-        assert!(is_abkh_font("Some AbkhFont"));
-        assert!(!is_abkh_font("Arial"));
-        assert!(!is_abkh_font("Times New Roman"));
+    fn convert_with_real_mapping_file() {
+        let map = SymbolMap::parse(include_str!("../mapping.txt")).unwrap();
+        assert_eq!(convert_text("0", &map), ("ҭ".to_string(), 1));
+        assert_eq!(convert_text("ё", &map), ("ӡ".to_string(), 1));
+        assert_eq!(convert_text("1", &map), ("?".to_string(), 1));
+        let (converted, _) = convert_text("hello 2026", &map);
+        assert!(converted.starts_with("hello "));
     }
 }

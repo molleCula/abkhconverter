@@ -1,19 +1,11 @@
 # Rust build output
-/target
+/target/
 
-# Original converter binary (not for the repo)
-/*.exe
-
-# Extraction artifacts
-/decompiled.cs
-
-# Local tooling config
-.kilo/
+# Legacy reference material and local test inputs (not part of the project)
+/Конвертер_старый.exe
+/mapping_extracted.txt
+*.docx
 
 # OS / editor junk
 .DS_Store
 Thumbs.db
-desktop.ini
-.idea/
-.vscode/
-*.rs.bk

@@ -1,459 +1,407 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(not(target_arch = "wasm32"))]
-mod gui {
+use abkh_converter::{
+    convert_docx, convert_text, ConvertOptions, SymbolMap, EMBEDDED_MAPPING,
+};
+use eframe::egui;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::Arc;
 
-    use std::path::{Path, PathBuf};
-    use std::sync::{mpsc::{self, Receiver, Sender}, Arc};
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([680.0, 620.0])
+            .with_min_inner_size([520.0, 420.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "abkh-converter-gui",
+        options,
+        Box::new(|_cc| Ok(Box::new(App::new()))),
+    )
+}
 
-    use abkh_converter::{convert_docx, convert_text, default_mapping, ConvertOptions, SymbolMap};
-    use eframe::egui;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FontChoice {
+    TimesNewRoman,
+    Arial,
+    Calibri,
+}
 
-    const FONTS: [&str; 3] = ["Times New Roman", "Arial", "Calibri"];
-    const SUPPORTED_EXTENSIONS: [&str; 10] = [
-        "docx", "txt", "md", "csv", "tsv", "srt", "log", "xml", "html", "doc",
-    ];
-    const FONT_PATH: &str = r"C:\Windows\Fonts\segoeui.ttf";
+impl FontChoice {
+    fn label(&self) -> &'static str {
+        match self {
+            FontChoice::TimesNewRoman => "Times New Roman",
+            FontChoice::Arial => "Arial",
+            FontChoice::Calibri => "Calibri",
+        }
+    }
+}
 
-    enum FileStatus {
-        Pending,
-        Done(usize),
-        SkippedDoc,
-        Error(String),
+enum Status {
+    Pending,
+    Done(usize),
+    SkippedDoc,
+    Error(String),
+}
+
+fn status_text(status: &Status) -> String {
+    match status {
+        Status::Pending => "Ожидает".to_string(),
+        Status::Done(n) => format!("Готово ({n} замен)"),
+        Status::SkippedDoc => "Пропущен (.doc)".to_string(),
+        Status::Error(m) => format!("Ошибка: {m}"),
+    }
+}
+
+struct FileItem {
+    path: PathBuf,
+    status: Status,
+}
+
+enum Msg {
+    Done { index: usize, status: Status },
+    Finished,
+}
+
+struct App {
+    font_choice: FontChoice,
+    out_dir: Option<PathBuf>,
+    files: Vec<FileItem>,
+    mapping: Arc<SymbolMap>,
+    tx: mpsc::Sender<Msg>,
+    rx: mpsc::Receiver<Msg>,
+    converting: bool,
+    processed: usize,
+}
+
+impl App {
+    fn new() -> Self {
+        let mapping = load_mapping();
+        let (tx, rx) = mpsc::channel();
+        Self {
+            font_choice: FontChoice::TimesNewRoman,
+            out_dir: None,
+            files: Vec::new(),
+            mapping: Arc::new(mapping),
+            tx,
+            rx,
+            converting: false,
+            processed: 0,
+        }
     }
 
-    impl FileStatus {
-        fn label(&self) -> String {
-            match self {
-                FileStatus::Pending => "Ожидает".to_string(),
-                FileStatus::Done(n) => format!("Готово ({} замен)", n),
-                FileStatus::SkippedDoc => "Пропущен (.doc не поддерживается)".to_string(),
-                FileStatus::Error(msg) => format!("Ошибка: {}", msg),
-            }
-        }
-
-        fn is_finished(&self) -> bool {
-            !matches!(self, FileStatus::Pending)
-        }
-    }
-
-    struct FileItem {
-        path: PathBuf,
-        status: FileStatus,
-    }
-
-    enum Msg {
-        Status(usize, FileStatus),
-        Finished,
-    }
-
-    struct App {
-        items: Vec<FileItem>,
-        target_font: String,
-        mapping: SymbolMap,
-        rx: Option<Receiver<Msg>>,
-        running: bool,
-    }
-
-    impl App {
-        fn new(cc: &eframe::CreationContext<'_>) -> Self {
-            install_fonts(&cc.egui_ctx);
-            Self {
-                items: Vec::new(),
-                target_font: FONTS[0].to_string(),
-                mapping: default_mapping(),
-                rx: None,
-                running: false,
-            }
-        }
-
-        fn add_path(&mut self, path: &Path) {
-            if self.running {
-                return;
-            }
-            if path.is_dir() {
-                self.add_folder(path);
-            } else if is_supported(path) {
-                self.push_item(path.to_path_buf());
-            }
-        }
-
-        fn add_folder(&mut self, dir: &Path) {
-            let entries = match std::fs::read_dir(dir) {
-                Ok(entries) => entries,
-                Err(_) => return,
-            };
-            let mut paths: Vec<PathBuf> = entries
-                .filter_map(|entry| entry.ok())
-                .map(|entry| entry.path())
-                .filter(|path| path.is_file() && is_supported(path))
-                .collect();
-            paths.sort();
-            for path in paths {
-                self.push_item(path);
-            }
-        }
-
-        fn push_item(&mut self, path: PathBuf) {
-            let already = self
-                .items
-                .iter()
-                .any(|item| item.path.as_path() == path.as_path());
-            if !already {
-                self.items.push(FileItem {
+    fn append_paths(&mut self, paths: &[PathBuf]) {
+        let mut expanded = Vec::new();
+        expand_paths(paths, &mut expanded);
+        let mut existing: HashSet<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
+        for path in expanded {
+            if existing.insert(path.clone()) {
+                self.files.push(FileItem {
                     path,
-                    status: FileStatus::Pending,
+                    status: Status::Pending,
                 });
             }
         }
+    }
+}
 
-        fn handle_dropped(&mut self, ctx: &egui::Context) {
-            let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-            for file in dropped {
-                if let Some(path) = file.path {
-                    self.add_path(&path);
+fn load_mapping() -> SymbolMap {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join("mapping.txt");
+            if let Ok(text) = std::fs::read_to_string(&p) {
+                if let Ok(m) = SymbolMap::parse(&text) {
+                    return m;
                 }
             }
         }
-
-        fn start_conversion(&mut self) {
-            if self.running || self.items.is_empty() {
-                return;
-            }
-            for item in &mut self.items {
-                item.status = FileStatus::Pending;
-            }
-            let paths: Vec<PathBuf> = self.items.iter().map(|item| item.path.clone()).collect();
-            let mapping = self.mapping.clone();
-            let target_font = self.target_font.clone();
-            let (tx, rx) = mpsc::channel();
-            let spawned = std::thread::Builder::new()
-                .name("abkh-convert".to_string())
-                .spawn(move || worker(paths, mapping, target_font, tx));
-            match spawned {
-                Ok(_) => {
-                    self.rx = Some(rx);
-                    self.running = true;
-                }
-                Err(err) => {
-                    let msg = format!("не удалось запустить поток: {}", err);
-                    for item in &mut self.items {
-                        item.status = FileStatus::Error(msg.clone());
-                    }
-                }
-            }
-        }
-
-        fn poll_worker(&mut self, ctx: &egui::Context) {
-            let mut finished = false;
-            if let Some(rx) = self.rx.as_ref() {
-                for msg in rx.try_iter() {
-                    match msg {
-                        Msg::Status(index, status) => {
-                            if let Some(item) = self.items.get_mut(index) {
-                                item.status = status;
-                            }
-                        }
-                        Msg::Finished => finished = true,
-                    }
-                }
-            }
-            if finished {
-                self.running = false;
-                self.rx = None;
-            }
-            if self.running {
-                ctx.request_repaint();
-            }
-        }
-
-        fn top_panel(&mut self, ctx: &egui::Context) {
-            egui::TopBottomPanel::top("settings").show(ctx, |ui| {
-                ui.add_space(6.0);
-                egui::ComboBox::from_label("Целевой шрифт")
-                    .selected_text(self.target_font.clone())
-                    .width(180.0)
-                    .show_ui(ui, |ui| {
-                        for font in FONTS {
-                            ui.selectable_value(&mut self.target_font, font.to_string(), font);
-                        }
-                    });
-                ui.add_space(6.0);
-            });
-        }
-
-        fn bottom_panel(&mut self, ctx: &egui::Context) {
-            egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
-                ui.add_space(8.0);
-                let total = self.items.len();
-                let done = self
-                    .items
-                    .iter()
-                    .filter(|item| item.status.is_finished())
-                    .count();
-                let fraction = if total == 0 {
-                    0.0
-                } else {
-                    done as f32 / total as f32
-                };
-                ui.label(format!("Обработано {} из {}", done, total));
-                ui.add(egui::ProgressBar::new(fraction).show_percentage());
-                ui.add_space(6.0);
-                ui.vertical_centered(|ui| {
-                    let button = egui::Button::new(
-                        egui::RichText::new("Конвертировать всё").size(18.0).strong(),
-                    );
-                    let enabled = !self.running && !self.items.is_empty();
-                    if ui.add_enabled(enabled, button).clicked() {
-                        self.start_conversion();
-                    }
-                });
-                ui.add_space(8.0);
-            });
-        }
-
-        fn central_panel(&mut self, ctx: &egui::Context) {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                egui::Frame::none()
-                    .fill(ui.visuals().extreme_bg_color)
-                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                    .inner_margin(egui::Margin::same(12.0))
-                    .show(ui, |ui| {
-                        ui.set_min_size(egui::vec2(ui.available_width(), 120.0));
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(44.0);
-                            ui.label(
-                                egui::RichText::new("Перетащите файлы или папки сюда").size(16.0),
-                            );
-                        });
-                    });
-
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let can_edit = !self.running;
-                    if ui
-                        .add_enabled(can_edit, egui::Button::new("Добавить файлы"))
-                        .clicked()
-                    {
-                        let picked = rfd::FileDialog::new()
-                            .add_filter(
-                                "Документы",
-                                &[
-                                    "docx", "txt", "md", "csv", "tsv", "srt", "log", "xml",
-                                    "html", "doc",
-                                ],
-                            )
-                            .pick_files();
-                        if let Some(paths) = picked {
-                            for path in paths {
-                                self.add_path(&path);
-                            }
-                        }
-                    }
-                    if ui
-                        .add_enabled(can_edit, egui::Button::new("Добавить папку"))
-                        .clicked()
-                    {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            self.add_folder(&dir);
-                        }
-                    }
-                    if ui
-                        .add_enabled(can_edit, egui::Button::new("Очистить список"))
-                        .clicked()
-                    {
-                        self.items.clear();
-                    }
-                });
-
-                ui.add_space(6.0);
-                ui.separator();
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if self.items.is_empty() {
-                            ui.add_space(8.0);
-                            ui.weak("Список файлов пуст");
-                        }
-                        let mut to_remove: Option<usize> = None;
-                        for (idx, item) in self.items.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                let name = item
-                                    .path
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| item.path.to_string_lossy().into_owned());
-                                ui.add(egui::Label::new(name).truncate());
-                                if ui
-                                    .add_enabled(!self.running, egui::Button::new("×"))
-                                    .clicked()
-                                {
-                                    to_remove = Some(idx);
-                                }
-                                let color = match &item.status {
-                                    FileStatus::Pending => ui.visuals().weak_text_color(),
-                                    FileStatus::Done(_) => egui::Color32::from_rgb(40, 160, 70),
-                                    FileStatus::SkippedDoc => egui::Color32::from_rgb(200, 140, 20),
-                                    FileStatus::Error(_) => egui::Color32::from_rgb(220, 60, 60),
-                                };
-                                ui.colored_label(color, item.status.label());
-                            });
-                        }
-                        if let Some(idx) = to_remove {
-                            if idx < self.items.len() {
-                                self.items.remove(idx);
-                            }
-                        }
-                    });
-            });
-        }
     }
+    SymbolMap::parse(EMBEDDED_MAPPING).expect("embedded mapping.txt must be valid")
+}
 
-    impl eframe::App for App {
-        fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-            self.poll_worker(ctx);
-            self.handle_dropped(ctx);
-            self.top_panel(ctx);
-            self.bottom_panel(ctx);
-            self.central_panel(ctx);
-        }
+fn output_path(src: &Path, out_dir: Option<&Path>) -> PathBuf {
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = src
+        .extension()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = if ext.is_empty() {
+        format!("{stem}_conv")
+    } else {
+        format!("{stem}_conv.{ext}")
+    };
+    match out_dir {
+        Some(d) => d.join(name),
+        None => src.with_file_name(name),
     }
+}
 
-    fn install_fonts(ctx: &egui::Context) {
-        let font_bytes = match std::fs::read(FONT_PATH) {
-            Ok(bytes) => bytes,
-            Err(_) => return,
-        };
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "segoe_ui".to_owned(),
-            egui::FontData::from_owned(font_bytes).into(),
-        );
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "segoe_ui".to_owned());
-        fonts
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .push("segoe_ui".to_owned());
-        ctx.set_fonts(fonts);
-    }
-
-    fn is_supported(path: &Path) -> bool {
-        let ext = match path.extension().and_then(|ext| ext.to_str()) {
-            Some(ext) => ext.to_ascii_lowercase(),
-            None => return false,
-        };
-        SUPPORTED_EXTENSIONS.contains(&ext.as_str())
-    }
-
-    fn output_path(input: &Path) -> PathBuf {
-        let stem = input
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "output".to_string());
-        let file_name = match input.extension() {
-            Some(ext) => format!("{}_conv.{}", stem, ext.to_string_lossy()),
-            None => format!("{}_conv", stem),
-        };
-        match input.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.join(file_name),
-            _ => PathBuf::from(file_name),
-        }
-    }
-
-    fn worker(paths: Vec<PathBuf>, mapping: SymbolMap, target_font: String, tx: Sender<Msg>) {
-        for (index, path) in paths.iter().enumerate() {
-            let status = convert_one(path, &mapping, &target_font);
-            if tx.send(Msg::Status(index, status)).is_err() {
-                break;
-            }
-        }
-        let _ = tx.send(Msg::Finished);
-    }
-
-    fn convert_one(path: &Path, mapping: &SymbolMap, target_font: &str) -> FileStatus {
-        let ext = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if ext == "doc" {
-            return FileStatus::SkippedDoc;
-        }
-        let out_path = output_path(path);
-        if ext == "docx" {
-            let input = match std::fs::read(path) {
-                Ok(bytes) => bytes,
-                Err(err) => return FileStatus::Error(format!("чтение: {}", err)),
+fn convert_one(
+    path: &Path,
+    mapping: &SymbolMap,
+    target_font: &str,
+    out_dir: Option<&Path>,
+) -> Status {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "docx" => {
+            let bytes = match std::fs::read(path) {
+                Ok(b) => b,
+                Err(e) => return Status::Error(format!("{e}")),
             };
             let options = ConvertOptions {
                 target_font: target_font.to_string(),
             };
-            return match convert_docx(&input, mapping, &options) {
-                Ok(output) => match std::fs::write(&out_path, &output.bytes) {
-                    Ok(()) => FileStatus::Done(output.replacements),
-                    Err(err) => FileStatus::Error(format!("запись: {}", err)),
-                },
-                Err(err) => FileStatus::Error(err.to_string()),
+            let output = match convert_docx(&bytes, mapping, &options) {
+                Ok(o) => o,
+                Err(e) => return Status::Error(format!("{e}")),
             };
+            let out_path = output_path(path, out_dir);
+            if let Err(e) = std::fs::write(&out_path, &output.bytes) {
+                return Status::Error(format!("{e}"));
+            }
+            Status::Done(output.replacements)
         }
-        let input = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(err) => return FileStatus::Error(format!("чтение: {}", err)),
-        };
-        let text = match std::str::from_utf8(&input) {
-            Ok(text) => text,
-            Err(_) => return FileStatus::Error("не UTF-8 (бинарный файл)".to_string()),
-        };
-        let (converted, count) = convert_text(text, mapping);
-        match std::fs::write(&out_path, converted.as_bytes()) {
-            Ok(()) => FileStatus::Done(count),
-            Err(err) => FileStatus::Error(format!("запись: {}", err)),
+        "doc" => Status::SkippedDoc,
+        _ => {
+            let bytes = match std::fs::read(path) {
+                Ok(b) => b,
+                Err(e) => return Status::Error(format!("{e}")),
+            };
+            if bytes.contains(&0) {
+                return Status::Error("двоичный файл".to_string());
+            }
+            let text = match String::from_utf8(bytes) {
+                Ok(t) => t,
+                Err(_) => {
+                    return Status::Error(
+                        "двоичный файл или неверная кодировка (нужен UTF-8)".to_string(),
+                    )
+                }
+            };
+            let (out_text, count) = convert_text(&text, mapping);
+            let out_path = output_path(path, out_dir);
+            if let Err(e) = std::fs::write(&out_path, out_text.as_bytes()) {
+                return Status::Error(format!("{e}"));
+            }
+            Status::Done(count)
         }
-    }
-
-    fn load_window_icon() -> Option<egui::IconData> {
-        let bytes = include_bytes!("../../assets/icon.png");
-        let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-        let (width, height) = img.dimensions();
-        Some(egui::IconData {
-            rgba: img.into_raw(),
-            width,
-            height,
-        })
-    }
-
-    pub fn run() -> eframe::Result<()> {
-        let mut viewport = egui::ViewportBuilder::default().with_inner_size([760.0, 640.0]);
-        if let Some(icon) = load_window_icon() {
-            viewport = viewport.with_icon(Arc::new(icon));
-        }
-        let options = eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        };
-        eframe::run_native(
-            "Конвертер шрифтов (Abkh -> Unicode)",
-            options,
-            Box::new(|cc| Ok(Box::new(App::new(cc)))),
-        )
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn main() {
-    if let Err(e) = gui::run() {
-        eprintln!("Ошибка GUI: {e}");
-        std::process::exit(1);
+fn expand_paths(paths: &[PathBuf], out: &mut Vec<PathBuf>) {
+    for path in paths {
+        if path.is_file() {
+            out.push(path.clone());
+        } else if path.is_dir() {
+            walk_dir(path, out);
+        }
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn main() {
-    eprintln!("abkh-converter-gui: GUI недоступен на wasm32 — используйте WASM-экспорт библиотеки abkh_converter.");
+fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_file() {
+            out.push(path);
+        } else if path.is_dir() {
+            walk_dir(&path, out);
+        }
+    }
+}
+
+fn short_path(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(max_chars).collect();
+        t.push('…');
+        t
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.append_paths(&dropped);
+        }
+
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Done { index, status } => {
+                    if let Some(f) = self.files.get_mut(index) {
+                        f.status = status;
+                    }
+                    self.processed += 1;
+                }
+                Msg::Finished => {
+                    self.converting = false;
+                }
+            }
+        }
+
+        if self.converting {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_label("Целевой шрифт")
+                    .selected_text(self.font_choice.label())
+                    .show_ui(ui, |ui| {
+                        for fc in [
+                            FontChoice::TimesNewRoman,
+                            FontChoice::Arial,
+                            FontChoice::Calibri,
+                        ] {
+                            ui.selectable_value(&mut self.font_choice, fc, fc.label());
+                        }
+                    });
+                ui.separator();
+                ui.label("Папка сохранения:");
+                let dir_text = match &self.out_dir {
+                    Some(d) => d.display().to_string(),
+                    None => "Рядом с исходным файлом".to_string(),
+                };
+                ui.label(dir_text);
+                if ui.button("Выбрать папку...").clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.out_dir = Some(dir);
+                    }
+                }
+                if self.out_dir.is_some() && ui.small_button("Сброс").clicked() {
+                    self.out_dir = None;
+                }
+            });
+
+            ui.add_space(6.0);
+
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_height(110.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 110.0),
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        ui.label(egui::RichText::new("Перетащите сюда файлы и папки").size(18.0));
+                    },
+                );
+            });
+
+            ui.add_space(6.0);
+
+            ui.horizontal(|ui| {
+                if ui.button("Добавить файлы").clicked() {
+                    if let Some(picked) = rfd::FileDialog::new()
+                        .add_filter(
+                            "Документы и текст",
+                            &[
+                                "docx", "doc", "txt", "md", "csv", "tsv", "srt", "log", "xml",
+                                "html",
+                            ],
+                        )
+                        .pick_files()
+                    {
+                        self.append_paths(&picked);
+                    }
+                }
+                if ui.button("Добавить папку").clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.append_paths(&[dir]);
+                    }
+                }
+                if ui
+                    .add_enabled(!self.converting, egui::Button::new("Очистить"))
+                    .clicked()
+                {
+                    self.files.clear();
+                    self.processed = 0;
+                }
+            });
+
+            ui.add_space(6.0);
+
+            let total = self.files.len();
+            let mut remove: Option<usize> = None;
+
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (idx, file) in self.files.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(!self.converting, egui::Button::new("×"))
+                                .clicked()
+                            {
+                                remove = Some(idx);
+                            }
+                            let path_text = short_path(&file.path.to_string_lossy(), 70);
+                            ui.label(path_text);
+                            ui.label(status_text(&file.status));
+                        });
+                    }
+                });
+
+            if let Some(idx) = remove {
+                self.files.remove(idx);
+            }
+
+            ui.add_space(6.0);
+
+            ui.add(
+                egui::ProgressBar::new(if total == 0 {
+                    0.0
+                } else {
+                    self.processed as f32 / total as f32
+                })
+                .text(format!("Обработано {} из {}", self.processed, total)),
+            );
+
+            if ui
+                .add_enabled(
+                    !self.converting && !self.files.is_empty(),
+                    egui::Button::new("Конвертировать всё"),
+                )
+                .clicked()
+            {
+                self.converting = true;
+                self.processed = 0;
+                for f in &mut self.files {
+                    f.status = Status::Pending;
+                }
+                let files: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
+                let mapping = Arc::clone(&self.mapping);
+                let target_font = self.font_choice.label().to_string();
+                let out_dir = self.out_dir.clone();
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    for (i, p) in files.iter().enumerate() {
+                        let status = convert_one(p, &mapping, &target_font, out_dir.as_deref());
+                        let _ = tx.send(Msg::Done { index: i, status });
+                    }
+                    let _ = tx.send(Msg::Finished);
+                });
+            }
+        });
+    }
 }
