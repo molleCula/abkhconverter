@@ -85,6 +85,7 @@ struct App {
     rx: mpsc::Receiver<Msg>,
     converting: bool,
     processed: usize,
+    show_help: bool,
 }
 
 impl App {
@@ -100,6 +101,7 @@ impl App {
             rx,
             converting: false,
             processed: 0,
+            show_help: false,
         }
     }
 
@@ -346,6 +348,13 @@ impl eframe::App for App {
                 if self.out_dir.is_some() && ui.small_button("Сброс").clicked() {
                     self.out_dir = None;
                 }
+                ui.separator();
+                if ui
+                    .button(egui::RichText::new("?").size(16.0).strong())
+                    .clicked()
+                {
+                    self.show_help = true;
+                }
             });
 
             ui.add_space(6.0);
@@ -418,5 +427,49 @@ impl eframe::App for App {
                 self.files.remove(idx);
             }
         });
+
+        if self.show_help {
+            let mut close = false;
+            egui::Window::new("О программе")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .default_width(430.0)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Конвертер абхазских документов")
+                                .size(18.0)
+                                .strong(),
+                        );
+                        ui.add_space(6.0);
+                        ui.label("Переводит текст из старых не-юникодных шрифтов (Arial Abkh, Times New Roman Abkh, Abkh) в современный Unicode.");
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Поддерживаемые файлы:").strong());
+                        ui.label("• .docx — документы Word (конвертация шрифтов и текста)");
+                        ui.label("• .txt, .md, .csv, .tsv, .srt, .log, .xml, .html — текстовые файлы (UTF-8)");
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Не поддерживается:").strong());
+                        ui.label("• .doc — старый формат. Пересохраните файл в Word как .docx.");
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Как пользоваться:").strong());
+                        ui.label("1. Добавьте файлы или папки (перетаскиванием или кнопками).");
+                        ui.label("2. Выберите целевой шрифт (Times New Roman, Arial, Calibri).");
+                        ui.label("3. При необходимости выберите папку сохранения.");
+                        ui.label("4. Нажмите «Конвертировать всё».");
+                        ui.add_space(8.0);
+                        ui.label("Результат сохраняется рядом с исходным файлом с суффиксом _conv (или в выбранной папке). Исходные файлы не изменяются.");
+                        ui.add_space(8.0);
+                        ui.label("Своя таблица замен: положите файл mapping.txt рядом с программой — он подхватится автоматически (иначе используется встроенная таблица).");
+                    });
+                    ui.add_space(8.0);
+                    if ui.button("Закрыть").clicked() {
+                        close = true;
+                    }
+                });
+            if close {
+                self.show_help = false;
+            }
+        }
     }
 }
