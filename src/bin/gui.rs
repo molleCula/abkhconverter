@@ -54,12 +54,15 @@ enum Status {
     Error(String),
 }
 
-fn status_text(status: &Status) -> String {
+fn status_text(status: &Status) -> egui::RichText {
     match status {
-        Status::Pending => "Ожидает".to_string(),
-        Status::Done(n) => format!("Готово ({n} замен)"),
-        Status::SkippedDoc => "Пропущен (.doc)".to_string(),
-        Status::Error(m) => format!("Ошибка: {m}"),
+        Status::Pending => egui::RichText::new("Ожидает").color(egui::Color32::GRAY),
+        Status::Done(n) => egui::RichText::new(format!("Готово ({n} замен)"))
+            .color(egui::Color32::from_rgb(46, 204, 113)),
+        Status::SkippedDoc => egui::RichText::new("Пропущен (.doc)")
+            .color(egui::Color32::from_rgb(243, 156, 18)),
+        Status::Error(m) => egui::RichText::new(format!("Ошибка: {m}"))
+            .color(egui::Color32::from_rgb(231, 76, 60)),
     }
 }
 
@@ -284,31 +287,34 @@ impl eframe::App for App {
                 .text(format!("Обработано {} из {}", self.processed, total)),
             );
             ui.add_space(4.0);
-            if ui
-                .add_enabled(
-                    !self.converting && !self.files.is_empty(),
-                    egui::Button::new("Конвертировать всё"),
+            ui.vertical_centered(|ui| {
+                let button = egui::Button::new(
+                    egui::RichText::new("Конвертировать всё").size(18.0).strong(),
                 )
-                .clicked()
-            {
-                self.converting = true;
-                self.processed = 0;
-                for f in &mut self.files {
-                    f.status = Status::Pending;
-                }
-                let files: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
-                let mapping = Arc::clone(&self.mapping);
-                let target_font = self.font_choice.label().to_string();
-                let out_dir = self.out_dir.clone();
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    for (i, p) in files.iter().enumerate() {
-                        let status = convert_one(p, &mapping, &target_font, out_dir.as_deref());
-                        let _ = tx.send(Msg::Done { index: i, status });
+                .min_size(egui::vec2(240.0, 40.0));
+                if ui
+                    .add_enabled(!self.converting && !self.files.is_empty(), button)
+                    .clicked()
+                {
+                    self.converting = true;
+                    self.processed = 0;
+                    for f in &mut self.files {
+                        f.status = Status::Pending;
                     }
-                    let _ = tx.send(Msg::Finished);
-                });
-            }
+                    let files: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
+                    let mapping = Arc::clone(&self.mapping);
+                    let target_font = self.font_choice.label().to_string();
+                    let out_dir = self.out_dir.clone();
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        for (i, p) in files.iter().enumerate() {
+                            let status = convert_one(p, &mapping, &target_font, out_dir.as_deref());
+                            let _ = tx.send(Msg::Done { index: i, status });
+                        }
+                        let _ = tx.send(Msg::Finished);
+                    });
+                }
+            });
             ui.add_space(6.0);
         });
 
