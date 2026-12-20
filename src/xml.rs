@@ -310,7 +310,7 @@ mod tests {
         let styles = StylesMap::parse(STYLES_XML).unwrap();
         let xml = r#"<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>8</w:t></w:r></w:p>"#;
         let out = convert(xml, &styles);
-        assert!(out.contains('ҧ'), "output: {}", out);
+        assert!(out.contains('ԥ'), "output: {}", out);
     }
 
     #[test]
@@ -319,7 +319,7 @@ mod tests {
         let xml = r#"<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr><w:t>8</w:t></w:r></w:p>"#;
         let out = convert(xml, &styles);
         assert!(out.contains('8'), "output: {}", out);
-        assert!(!out.contains('ҧ'), "output: {}", out);
+        assert!(!out.contains('ԥ'), "output: {}", out);
         assert!(out.contains(r#"w:ascii="Arial""#), "output: {}", out);
     }
 
@@ -355,8 +355,8 @@ mod tests {
         let styles = StylesMap::parse(STYLES_XML).unwrap();
         let xml = r#"<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:r><w:t>8</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rFonts w:ascii="Calibri"/></w:rPr><w:t>8</w:t></w:r></w:p>"#;
         let out = convert(xml, &styles);
-        assert_eq!(out.matches('ҧ').count(), 1, "output: {}", out);
-        assert!(out.contains("<w:t>ҧ</w:t>"), "output: {}", out);
+        assert_eq!(out.matches('ԥ').count(), 1, "output: {}", out);
+        assert!(out.contains("<w:t>ԥ</w:t>"), "output: {}", out);
         assert!(out.contains("<w:t>8</w:t>"), "output: {}", out);
     }
 

@@ -1,4 +1,4 @@
-﻿use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Read, Write};
 
 use abkh_converter::{convert_docx, convert_text, ConvertOptions, SymbolMap};
 
@@ -95,6 +95,6 @@ fn docx_without_styles_still_converts_direct_font() {
 fn convert_text_public_api() {
     let m = SymbolMap::parse(include_str!("../mapping.txt")).unwrap();
     let (s, n) = convert_text("08", &m);
-    assert_eq!(s, "ҭҧ");
+    assert_eq!(s, "ҭԥ");
     assert_eq!(n, 2);
 }

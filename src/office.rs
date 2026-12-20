@@ -4,6 +4,16 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "windows")]
+fn hide_console(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_console(_cmd: &mut std::process::Command) {}
+
 /// Преобразует файл `.doc` в `.docx` и возвращает байты результата.
 /// Сначала пробует MS Word (Windows), затем LibreOffice.
 /// Возвращает сообщение об ошибке, если ничего не удалось.
@@ -66,17 +76,18 @@ fn convert_with_word(src: &Path, dst: &Path) -> Result<(), String> {
     let script_path = std::env::temp_dir().join(format!("abkh_word_{}.ps1", unique_suffix()));
     write_utf8_bom(&script_path, &script)?;
 
-    let result = std::process::Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-WindowStyle",
-            "Hidden",
-            "-File",
-        ])
-        .arg(&script_path)
-        .status();
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-File",
+    ])
+    .arg(&script_path);
+    hide_console(&mut cmd);
+    let result = cmd.status();
 
     let _ = std::fs::remove_file(&script_path);
 
@@ -94,10 +105,12 @@ fn convert_with_word(_src: &Path, _dst: &Path) -> Result<(), String> {
 
 fn convert_with_libreoffice(src: &Path, dst_dir: &Path) -> Result<(), String> {
     let soffice = find_soffice().ok_or_else(|| "LibreOffice не найден".to_string())?;
-    let status = std::process::Command::new(&soffice)
-        .args(["--headless", "--convert-to", "docx", "--outdir"])
+    let mut cmd = std::process::Command::new(&soffice);
+    cmd.args(["--headless", "--convert-to", "docx", "--outdir"])
         .arg(dst_dir)
-        .arg(src)
+        .arg(src);
+    hide_console(&mut cmd);
+    let status = cmd
         .status()
         .map_err(|e| format!("не удалось запустить LibreOffice: {e}"))?;
     if status.success() {
