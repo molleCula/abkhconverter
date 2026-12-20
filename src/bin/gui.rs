@@ -4,7 +4,7 @@ use abkh_converter::{
     convert_docx, convert_text, office, ConvertOptions, SymbolMap, EMBEDDED_MAPPING,
 };
 use eframe::egui;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -49,6 +49,7 @@ impl FontChoice {
 
 enum Status {
     Pending,
+    Processing,
     Done(usize),
     Error(String),
 }
@@ -56,6 +57,7 @@ enum Status {
 fn status_text(status: &Status) -> egui::RichText {
     match status {
         Status::Pending => egui::RichText::new("Ожидает").color(egui::Color32::GRAY),
+        Status::Processing => egui::RichText::new("Конвертация...").color(egui::Color32::from_rgb(59, 130, 246)),
         Status::Done(n) => egui::RichText::new(format!("Готово ({n} замен)"))
             .color(egui::Color32::from_rgb(46, 204, 113)),
         Status::Error(m) => egui::RichText::new(format!("Ошибка: {m}"))
@@ -69,6 +71,7 @@ struct FileItem {
 }
 
 enum Msg {
+    Started { index: usize },
     Done { index: usize, status: Status },
     Finished,
 }
@@ -151,11 +154,19 @@ fn output_path(src: &Path, out_dir: Option<&Path>) -> PathBuf {
     }
 }
 
+fn is_doc(path: &Path) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .as_deref()
+        == Some("doc")
+}
+
 fn convert_one(
     path: &Path,
     mapping: &SymbolMap,
     target_font: &str,
     out_dir: Option<&Path>,
+    doc_converted: &HashMap<PathBuf, Result<Vec<u8>, String>>,
 ) -> Status {
     let ext = path
         .extension()
@@ -181,9 +192,10 @@ fn convert_one(
             Status::Done(output.replacements)
         }
         "doc" => {
-            let docx_bytes = match office::doc_to_docx_bytes(path) {
-                Ok(b) => b,
-                Err(e) => return Status::Error(e),
+            let docx_bytes = match doc_converted.get(path) {
+                Some(Ok(b)) => b.clone(),
+                Some(Err(e)) => return Status::Error(e.clone()),
+                None => return Status::Error("не удалось конвертировать .doc".to_string()),
             };
             let options = ConvertOptions {
                 target_font: target_font.to_string(),
@@ -283,6 +295,11 @@ impl eframe::App for App {
 
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Msg::Started { index } => {
+                    if let Some(f) = self.files.get_mut(index) {
+                        f.status = Status::Processing;
+                    }
+                }
                 Msg::Done { index, status } => {
                     if let Some(f) = self.files.get_mut(index) {
                         f.status = status;
@@ -331,8 +348,25 @@ impl eframe::App for App {
                     let out_dir = self.out_dir.clone();
                     let tx = self.tx.clone();
                     std::thread::spawn(move || {
+                        let doc_indices: Vec<usize> = files
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| is_doc(p))
+                            .map(|(i, _)| i)
+                            .collect();
+                        for &i in &doc_indices {
+                            let _ = tx.send(Msg::Started { index: i });
+                        }
+                        let doc_paths: Vec<PathBuf> =
+                            doc_indices.iter().map(|&i| files[i].clone()).collect();
+                        let doc_converted = office::doc_to_docx_batch(&doc_paths);
+
                         for (i, p) in files.iter().enumerate() {
-                            let status = convert_one(p, &mapping, &target_font, out_dir.as_deref());
+                            if !is_doc(p) {
+                                let _ = tx.send(Msg::Started { index: i });
+                            }
+                            let status =
+                                convert_one(p, &mapping, &target_font, out_dir.as_deref(), &doc_converted);
                             let _ = tx.send(Msg::Done { index: i, status });
                         }
                         let _ = tx.send(Msg::Finished);

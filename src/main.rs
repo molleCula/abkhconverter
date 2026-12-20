@@ -98,6 +98,13 @@ fn output_path(src: &Path, out_dir: Option<&Path>) -> PathBuf {
     }
 }
 
+fn is_doc(path: &Path) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .as_deref()
+        == Some("doc")
+}
+
 fn collect_files(paths: &[String], recursive: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for raw in paths {
@@ -201,6 +208,12 @@ fn main() {
     let mut skipped_binary = 0usize;
     let mut errors = 0usize;
 
+    let doc_paths: Vec<PathBuf> = files.iter().filter(|p| is_doc(p)).cloned().collect();
+    if !doc_paths.is_empty() {
+        println!("Конвертация {} .doc файлов...", doc_paths.len());
+    }
+    let doc_converted = office::doc_to_docx_batch(&doc_paths);
+
     for path in &files {
         let ext = path
             .extension()
@@ -240,10 +253,15 @@ fn main() {
                 replacements_total += output.replacements;
             }
             "doc" => {
-                let docx_bytes = match office::doc_to_docx_bytes(path) {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
+                let docx_bytes = match doc_converted.get(path) {
+                    Some(Ok(bytes)) => bytes.clone(),
+                    Some(Err(err)) => {
                         println!("Ошибка: {}: {err}", path.display());
+                        errors += 1;
+                        continue;
+                    }
+                    None => {
+                        println!("Ошибка: {}: не удалось конвертировать .doc", path.display());
                         errors += 1;
                         continue;
                     }
