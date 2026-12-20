@@ -9,11 +9,18 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+const ICON_RGBA: &[u8] = include_bytes!("../../assets/icon.rgba");
+
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([680.0, 620.0])
-            .with_min_inner_size([520.0, 420.0]),
+            .with_min_inner_size([520.0, 420.0])
+            .with_icon(egui::IconData {
+                rgba: ICON_RGBA.to_vec(),
+                width: 64,
+                height: 64,
+            }),
         ..Default::default()
     };
     eframe::run_native(
@@ -265,6 +272,46 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
 
+        egui::TopBottomPanel::bottom("controls").show(ctx, |ui| {
+            ui.add_space(6.0);
+            let total = self.files.len();
+            ui.add(
+                egui::ProgressBar::new(if total == 0 {
+                    0.0
+                } else {
+                    self.processed as f32 / total as f32
+                })
+                .text(format!("Обработано {} из {}", self.processed, total)),
+            );
+            ui.add_space(4.0);
+            if ui
+                .add_enabled(
+                    !self.converting && !self.files.is_empty(),
+                    egui::Button::new("Конвертировать всё"),
+                )
+                .clicked()
+            {
+                self.converting = true;
+                self.processed = 0;
+                for f in &mut self.files {
+                    f.status = Status::Pending;
+                }
+                let files: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
+                let mapping = Arc::clone(&self.mapping);
+                let target_font = self.font_choice.label().to_string();
+                let out_dir = self.out_dir.clone();
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    for (i, p) in files.iter().enumerate() {
+                        let status = convert_one(p, &mapping, &target_font, out_dir.as_deref());
+                        let _ = tx.send(Msg::Done { index: i, status });
+                    }
+                    let _ = tx.send(Msg::Finished);
+                });
+            }
+            ui.add_space(6.0);
+        });
+
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| {
                 egui::ComboBox::from_label("Целевой шрифт")
@@ -341,7 +388,6 @@ impl eframe::App for App {
 
             ui.add_space(6.0);
 
-            let total = self.files.len();
             let mut remove: Option<usize> = None;
 
             egui::ScrollArea::vertical()
@@ -364,43 +410,6 @@ impl eframe::App for App {
 
             if let Some(idx) = remove {
                 self.files.remove(idx);
-            }
-
-            ui.add_space(6.0);
-
-            ui.add(
-                egui::ProgressBar::new(if total == 0 {
-                    0.0
-                } else {
-                    self.processed as f32 / total as f32
-                })
-                .text(format!("Обработано {} из {}", self.processed, total)),
-            );
-
-            if ui
-                .add_enabled(
-                    !self.converting && !self.files.is_empty(),
-                    egui::Button::new("Конвертировать всё"),
-                )
-                .clicked()
-            {
-                self.converting = true;
-                self.processed = 0;
-                for f in &mut self.files {
-                    f.status = Status::Pending;
-                }
-                let files: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
-                let mapping = Arc::clone(&self.mapping);
-                let target_font = self.font_choice.label().to_string();
-                let out_dir = self.out_dir.clone();
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    for (i, p) in files.iter().enumerate() {
-                        let status = convert_one(p, &mapping, &target_font, out_dir.as_deref());
-                        let _ = tx.send(Msg::Done { index: i, status });
-                    }
-                    let _ = tx.send(Msg::Finished);
-                });
             }
         });
     }
